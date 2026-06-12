@@ -6,16 +6,15 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/wayngo/evalscanner/internal/k8s"
+	"github.com/wayngo/evalscanner/internal/scanner"
 )
 
 // scanRequest is the Go shape of the JSON body the client sends.
 // The client sends: {"yaml": "apiVersion: v1\n..."}
 type scanRequest struct {
 	YAML string `json:"yaml"` // maps JSON key "yaml" to this field
-}
-
-type scanResponse struct {
-	Issues []string `json:"issues"`
 }
 
 type errorResponse struct {
@@ -27,7 +26,7 @@ var (
 	errInvalidJSON = errors.New("request body must be valid JSON")
 )
 
-// Scan accepts Kubernetes YAML inside a JSON body (stub — no real scanning yet).
+// Scan accepts Kubernetes YAML inside a JSON body, parses it, and returns extracted fields.
 func Scan(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -47,9 +46,16 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, scanResponse{
-		Issues: []string{},
-	})
+	parsed, err := k8s.ParseDeploymentYAML(req.YAML)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{
+			Error: err.Error(),
+		})
+		return
+	}
+
+	issues := scanner.RunRules(parsed)
+	writeJSON(w, http.StatusOK, scanner.BuildResponse(parsed, issues))
 }
 
 // parseScanRequest reads r.Body and decodes JSON into scanRequest.
